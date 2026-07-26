@@ -1,12 +1,6 @@
 "use client";
 
-import React from "react";
-
-export interface SystemMessage {
-  id: string;
-  type: "info" | "warning" | "success";
-  text: string;
-}
+import { SystemMessage } from "@/types/site";
 
 interface NotificationFeedProps {
   messages?: SystemMessage[];
@@ -15,12 +9,14 @@ interface NotificationFeedProps {
 export const NotificationFeed = ({ messages = [] }: NotificationFeedProps) => {
   if (!Array.isArray(messages) || messages.length === 0) return null;
 
-  const getFeedStyles = (type: "info" | "warning" | "success") => {
+  const getFeedStyles = (type: SystemMessage["type"]) => {
     switch (type) {
       case "success":
         return "bg-emerald-50/60 border-emerald-100 text-emerald-800";
       case "warning":
         return "bg-amber-50/70 border-amber-200 text-amber-800";
+      case "error":
+        return "bg-rose-50/70 border-rose-200 text-rose-800";
       case "info":
       default:
         return "bg-blue-50/60 border-blue-100 text-blue-800";
