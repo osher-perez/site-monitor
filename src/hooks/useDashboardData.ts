@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { getCookie } from "@/utils/cookies";
 import { Site, UserProfile, SystemMessage } from "@/types/site";
+import { sitesService } from "@/services/sites.service";
 
 export function useDashboardData() {
   const searchParams = useSearchParams();
@@ -37,11 +38,9 @@ export function useDashboardData() {
     return null;
   });
 
-  // 1. הגדרת loading ראשוני
   const [loading, setLoading] = useState<boolean>(() => !!targetUserId);
   const [sites, setSites] = useState<Site[]>([]);
 
-  // 2. הודעות סטטיות מוגדרות ישר ב-useState במקום ב-useEffect!
   const [messages] = useState<SystemMessage[]>([
     {
       id: "1",
@@ -60,51 +59,11 @@ export function useDashboardData() {
 
     let isMounted = true;
 
-    fetch(`/api/list-sites?user_id=${targetUserId}`)
-      .then((res) => {
-        if (!res.ok) throw new Error("נכשל בטעינת רשימת האתרים");
-        return res.json();
-      })
-      .then((data: unknown) => {
+    sitesService
+      .getSites(targetUserId)
+      .then((data: Site[]) => {
         if (!isMounted) return;
-
-        if (Array.isArray(data)) {
-          const formatted: Site[] = data.map(
-            (item: Record<string, unknown>, index: number) => {
-              const rawId = item._id || item.id;
-              const siteId =
-                typeof rawId === "string" ? rawId : `site-${index}`;
-              const url = typeof item.url === "string" ? item.url : "";
-              const status =
-                typeof item.status === "string" ? item.status : "ONLINE";
-              const lastChecked =
-                (typeof item.last_checked === "string" && item.last_checked) ||
-                (typeof item.lastChecked === "string" && item.lastChecked) ||
-                new Date().toISOString();
-
-              const isUp =
-                typeof item.isUp === "boolean"
-                  ? item.isUp
-                  : typeof item.is_up === "boolean"
-                  ? item.is_up
-                  : status === "ONLINE" || status === "UP";
-
-              return {
-                _id: siteId,
-                id: siteId,
-                url,
-                status,
-                isUp,
-                last_checked: lastChecked,
-                lastChecked,
-              } as Site;
-            }
-          );
-
-          setSites(formatted);
-        } else {
-          setSites([]);
-        }
+        setSites(Array.isArray(data) ? data : []);
       })
       .catch((err: unknown) => {
         console.error("Dashboard fetch error:", err);

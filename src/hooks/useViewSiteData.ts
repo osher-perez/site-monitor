@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { getCookie } from "@/utils/cookies";
 import { SiteStats, HistoryLog } from "@/types/site";
+import { sitesService } from "@/services/sites.service";
 
 export function useViewSiteData() {
   const searchParams = useSearchParams();
@@ -12,16 +13,6 @@ export function useViewSiteData() {
   const siteUrl = searchParams.get("url");
   const siteId = searchParams.get("id");
   const viewAsId = searchParams.get("viewAs");
-
-  const [stats, setStats] = useState<SiteStats | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [isImpersonating, setIsImpersonating] = useState(false);
-
-  const [isEditing, setIsEditing] = useState(false);
-  const [editUrl, setEditUrl] = useState("");
-  const [actionLoading, setActionLoading] = useState(false);
-  const [actionMessage, setActionMessage] = useState<string | null>(null);
 
   const loggedInUserId = getCookie("userId");
   const userRole = getCookie("userRole");
@@ -32,94 +23,118 @@ export function useViewSiteData() {
   );
   const targetUserId = isAdminAction ? viewAsId : loggedInUserId;
 
+  // 1. חישוב שגיאה ראשונית מראש (ללא setState)
+  const initialError = (() => {
+    if (!siteUrl && !siteId) return "❌ שגיאה: כתובת האתר לא צוינה בקישור.";
+    if (!targetUserId) return "❌ מזהה משתמש לא נמצא. נא להתחבר מחדש.";
+    return null;
+  })();
+
+  const [stats, setStats] = useState<SiteStats | null>(null);
+  const [loading, setLoading] = useState<boolean>(!initialError);
+  const [errorMsg, setErrorMsg] = useState<string | null>(initialError);
+  const [isImpersonating] = useState<boolean>(isAdminAction);
+
+  const [isEditing, setIsEditing] = useState(false);
+  const [editUrl, setEditUrl] = useState("");
+  const [actionLoading, setActionLoading] = useState(false);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+
   const round = (num: number) => Math.round(num);
 
-  const fetchHistoryData = useCallback(async () => {
-    if ((!siteUrl && !siteId) || !targetUserId) return;
+  const fetchHistoryData = useCallback(
+    async (forceCheck = false) => {
+      if ((!siteUrl && !siteId) || !targetUserId) return;
 
-    const endpoint = siteId
-      ? `/api/site-details?id=${siteId}`
-      : `/api/site-details?url=${encodeURIComponent(siteUrl || "")}&user_id=${targetUserId}`;
+      const data = (await sitesService.getSiteDetails({
+        siteId,
+        siteUrl,
+        userId: targetUserId,
+        forceCheck,
+      })) as {
+        history?: HistoryLog[];
+        uptime_percentage?: number;
+        average_response_time?: number;
+        site?: { url?: string };
+      };
 
-    const res = await fetch(endpoint);
-    if (!res.ok) {
-      throw new Error("נכשל בטעינת פרטי האתר וההיסטוריה משרת הניטור");
-    }
-    const data = await res.json();
+      const history = data.history || [];
+      const uptime =
+        data.uptime_percentage !== undefined
+          ? data.uptime_percentage
+          : history.length
+          ? round(
+              (history.filter(
+                (h: HistoryLog) => h.status === "ONLINE" || h.status === "UP"
+              ).length /
+                history.length) *
+                100
+            )
+          : 100;
 
-    const history = data.history || [];
-    const uptime =
-      data.uptime_percentage !== undefined
-        ? data.uptime_percentage
-        : history.length
-        ? round(
-            (history.filter(
-              (h: HistoryLog) => h.status === "ONLINE" || h.status === "UP"
-            ).length /
-              history.length) *
-              100
-          )
-        : 100;
+      const avgTime =
+        data.average_response_time !== undefined
+          ? data.average_response_time
+          : history.length
+          ? round(
+              history.reduce(
+                (acc: number, log: HistoryLog) =>
+                  acc + (log.response_time || 0),
+                0
+              ) / history.length
+            )
+          : 120;
 
-    const avgTime =
-      data.average_response_time !== undefined
-        ? data.average_response_time
-        : history.length
-        ? round(
-            history.reduce(
-              (acc: number, log: HistoryLog) =>
-                acc + (log.response_time || 0),
-              0
-            ) / history.length
-          )
-        : 120;
+      const currentUrl = data.site?.url || siteUrl || "";
 
-    const currentUrl = data.site?.url || siteUrl || "";
-
-    setStats({
-      url: currentUrl,
-      uptime_percentage: uptime,
-      average_response_time: avgTime,
-      history: history.map(
-        (item: {
-          timestamp?: string;
-          createdAt?: string;
-          status?: string;
-          responseTime?: number;
-          response_time?: number;
-        }) => ({
-          timestamp:
-            item.timestamp || item.createdAt || new Date().toISOString(),
-          status: item.status || "ONLINE",
-          response_time: item.responseTime || item.response_time || 120,
-        })
-      ),
-    });
-    setEditUrl(currentUrl);
-    setLoading(false);
-  }, [siteUrl, siteId, targetUserId]);
+      setStats({
+        url: currentUrl,
+        uptime_percentage: uptime,
+        average_response_time: avgTime,
+        history: history.map(
+          (item: {
+            timestamp?: string;
+            createdAt?: string;
+            status?: string;
+            responseTime?: number;
+            response_time?: number;
+          }) => ({
+            timestamp:
+              item.timestamp || item.createdAt || new Date().toISOString(),
+            status: item.status || "ONLINE",
+            response_time: item.responseTime || item.response_time || 120,
+          })
+        ),
+      });
+      setEditUrl(currentUrl);
+      setLoading(false);
+    },
+    [siteUrl, siteId, targetUserId]
+  );
 
   useEffect(() => {
-    if (!siteUrl && !siteId) {
-      setErrorMsg("❌ שגיאה: כתובת האתר לא צוינה בקישור.");
-      setLoading(false);
-      return;
-    }
-    if (!targetUserId) {
-      setErrorMsg("❌ מזהה משתמש לא נמצא. נא להתחבר מחדש.");
-      setLoading(false);
-      return;
-    }
-    if (isAdminAction) {
-      setIsImpersonating(true);
-    }
+    if (initialError || (!siteUrl && !siteId) || !targetUserId) return;
 
-    fetchHistoryData().catch((err: unknown) => {
-      console.error("Fetch Site History Error:", err);
-      setErrorMsg("לא ניתן ליצור קשר עם שרת הניטור או שהנתונים אינם קיימים.");
-      setLoading(false);
-    });
-  }, [siteUrl, siteId, targetUserId, isAdminAction, fetchHistoryData]);
+    let isMounted = true;
+
+    const loadData = async () => {
+      try {
+        await fetchHistoryData();
+      } catch (err: unknown) {
+        console.error("Fetch Site History Error:", err);
+        if (isMounted) {
+          setErrorMsg("לא ניתן ליצור קשר עם שרת הניטור או שהנתונים אינם קיימים.");
+          setLoading(false);
+        }
+      }
+    };
+
+    loadData();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [siteUrl, siteId, targetUserId, initialError, fetchHistoryData]);
 
   const backLink = isImpersonating
     ? `/dashboard?viewAs=${viewAsId}`
@@ -131,18 +146,10 @@ export function useViewSiteData() {
     setActionMessage("⚡ מריץ בדיקת שרת יזומה ומעדכן את ההיסטוריה...");
 
     try {
-      const res = await fetch(
-        `/api/site-details?url=${encodeURIComponent(stats.url)}&user_id=${targetUserId}&forceCheck=true`
-      );
-      const data = await res.json();
-
-      if (!res.ok)
-        throw new Error(data.error || data.detail || "הבדיקה היזומה נכשלה");
-
+      await fetchHistoryData(true);
       setActionMessage(
         "✨ הבדיקה הושלמה בהצלחה! הנתונים והסטטוס עודכנו בלייב."
       );
-      await fetchHistoryData();
 
       setTimeout(() => {
         setActionMessage(null);
@@ -171,14 +178,7 @@ export function useViewSiteData() {
     setActionMessage("🧹 מוחק את האתר ונתוני הבדיקות מהשרת...");
 
     try {
-      const res = await fetch(
-        `/api/delete-site?url=${encodeURIComponent(stats.url)}&user_id=${targetUserId}`,
-        { method: "DELETE" }
-      );
-      const data = await res.json();
-      if (!res.ok)
-        throw new Error(data.error || data.detail || "נכשל בתהליך המחיקה");
-
+      await sitesService.deleteSite(stats.url, targetUserId);
       setActionMessage("✅ האתר נמחק בהצלחה! מחזיר אותך לדשבורד...");
       setTimeout(() => router.push(backLink), 1500);
     } catch (err: unknown) {
@@ -196,21 +196,7 @@ export function useViewSiteData() {
     setActionMessage("📝 מעדכן את כתובת האתר ומריץ סריקה ראשונית...");
 
     try {
-      const res = await fetch("/api/update-site", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          old_url: stats.url.trim(),
-          new_url: editUrl.trim(),
-          user_id: targetUserId.trim(),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok)
-        throw new Error(
-          data.error || data.detail || "נכשל בתהליך העדכון בשרת"
-        );
-
+      await sitesService.updateSite(stats.url, editUrl, targetUserId);
       setActionMessage("✅ הכתובת עודכנה בהצלחה! מרענן נתונים...");
       setTimeout(() => {
         setIsEditing(false);
@@ -218,7 +204,9 @@ export function useViewSiteData() {
         setActionLoading(false);
         router.push(
           isImpersonating
-            ? `/dashboard/view-site?url=${encodeURIComponent(editUrl.trim())}&viewAs=${viewAsId}`
+            ? `/dashboard/view-site?url=${encodeURIComponent(
+                editUrl.trim()
+              )}&viewAs=${viewAsId}`
             : `/dashboard/view-site?url=${encodeURIComponent(editUrl.trim())}`
         );
       }, 1500);

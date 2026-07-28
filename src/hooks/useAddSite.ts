@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { getCookie } from "@/utils/cookies";
+import { sitesService } from "@/services/sites.service";
 
 export function useAddSite() {
   const searchParams = useSearchParams();
@@ -28,10 +29,10 @@ export function useAddSite() {
   useEffect(() => {
     if (!finalUserId) return;
 
-    fetch(`/api/list-sites?user_id=${finalUserId}`)
-      .then((res) => (res.ok ? res.json() : []))
+    sitesService
+      .getSites(finalUserId)
       .then((sites) => {
-        if (Array.isArray(sites) && sites.length >= MAX_SITES_LIMIT) {
+        if (sites.length >= MAX_SITES_LIMIT) {
           setIsMaxedOut(true);
           setMessage(
             `🔒 הגעת למגבלת החבילה החינמית (${MAX_SITES_LIMIT} אתרים). לא ניתן להוסיף אתרים נוספים.`
@@ -53,19 +54,7 @@ export function useAddSite() {
         throw new Error("מזהה משתמש לא נמצא במערכת, אנא התחבר מחדש.");
       }
 
-      const res = await fetch("/api/add-site", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          url: url.trim(),
-          user_id: finalUserId.trim(),
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.detail || "השרת החזיר שגיאה בתהליך השמירה");
-      }
+      await sitesService.addSite(url, finalUserId);
 
       setMessage("✅ האתר נוסף בהצלחה לניטור והופעלה סריקה ראשונית!");
       setUrl("");
