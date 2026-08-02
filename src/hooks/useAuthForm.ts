@@ -33,11 +33,15 @@ export function useAuthForm({ isAdminMode = false }: UseAuthFormProps = {}) {
     const cleanedEmail = formData.email.trim().toLowerCase();
 
     try {
-      const res = await fetch(`/api/auth/check-email?email=${encodeURIComponent(cleanedEmail)}`);
+      const res = await fetch(
+        `/api/auth/check-email?email=${encodeURIComponent(cleanedEmail)}`,
+      );
       const result = await res.json();
 
       if (!res.ok) {
-        setErrorMessage(result.error || result.detail || "שגיאה בבדיקת כתובת האימייל");
+        setErrorMessage(
+          result.error || result.detail || "שגיאה בבדיקת כתובת האימייל",
+        );
         return;
       }
 
@@ -104,17 +108,24 @@ export function useAuthForm({ isAdminMode = false }: UseAuthFormProps = {}) {
         const data = await res.json();
 
         if (!res.ok) {
-          throw new Error(data.detail || data.error || "הסיסמה שהוזנה אינה נכונה");
+          throw new Error(
+            data.detail || data.error || "הסיסמה שהוזנה אינה נכונה",
+          );
         }
 
-        if (data.userRole === "admin" || isAdminMode) {
+        // 🚀 זיהוי מקיף של תפקיד המשתמש מה-Response לקבלת ניתוב מדויק
+        const detectedRole = data.userRole || data.user?.role;
+
+        if (detectedRole === "admin" || isAdminMode) {
           router.push("/admin-panel");
         } else {
           router.push("/dashboard");
         }
       }
     } catch (err: unknown) {
-      setErrorMessage(err instanceof Error ? err.message : "אירעה שגיאה בביצוע הפעולה");
+      setErrorMessage(
+        err instanceof Error ? err.message : "אירעה שגיאה בביצוע הפעולה",
+      );
     } finally {
       setLoading(false);
     }

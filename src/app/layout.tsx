@@ -1,7 +1,9 @@
+/* eslint-disable react-hooks/set-state-in-effect */
 "use client";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { Footer } from "@/components/public/Footer";
@@ -30,6 +32,8 @@ export default function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const router = useRouter();
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [buttonConfig, setButtonConfig] = useState({
     label: "כניסה למערכת",
     href: "/auth",
@@ -40,6 +44,7 @@ export default function RootLayout({
     const userRole = getCookie("userRole");
 
     if (userId) {
+      setIsLoggedIn(true);
       if (userRole === "admin" || userId === "admin") {
         setButtonConfig({
           label: "🛡️ פנל ניהול (Admin)",
@@ -51,8 +56,36 @@ export default function RootLayout({
           href: "/dashboard",
         });
       }
+    } else {
+      setIsLoggedIn(false);
+      setButtonConfig({
+        label: "כניסה למערכת",
+        href: "/auth",
+      });
     }
   }, []);
+
+  // פונקציית התנתקות מהמערכת
+  const handleLogout = async () => {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } catch (err) {
+      console.error("Logout fetch error:", err);
+    }
+
+    // מחיקת עוגיות מקומית בדפדפן
+    document.cookie = "userId=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;";
+    document.cookie = "userRole=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;";
+
+    setIsLoggedIn(false);
+    setButtonConfig({
+      label: "כניסה למערכת",
+      href: "/auth",
+    });
+
+    router.push("/auth");
+    router.refresh();
+  };
 
   return (
     <html lang="he" dir="rtl" className={`${geistSans.variable} ${geistMono.variable}`}>
@@ -64,13 +97,32 @@ export default function RootLayout({
             <Link href="/" className="text-xl font-black tracking-tighter uppercase text-blue-600 hover:opacity-80 transition">
               Site<span className="text-gray-500 font-medium">Monitor</span>
             </Link>
-            <nav>
-              <Link
-                href={buttonConfig.href}
-                className="bg-blue-600 hover:bg-blue-500 text-white px-5 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wide transition shadow-sm active:scale-95 inline-block"
-              >
-                {buttonConfig.label}
-              </Link>
+            
+            <nav className="flex items-center gap-3">
+              {isLoggedIn ? (
+                <>
+                  <Link
+                    href={buttonConfig.href}
+                    className="bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 px-4 py-2 rounded-xl text-xs font-bold transition shadow-sm inline-block"
+                  >
+                    {buttonConfig.label}
+                  </Link>
+
+                  <button
+                    onClick={handleLogout}
+                    className="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-4 py-2 rounded-xl text-xs font-bold transition shadow-sm active:scale-95 cursor-pointer"
+                  >
+                    התנתקות 🚪
+                  </button>
+                </>
+              ) : (
+                <Link
+                  href="/auth"
+                  className="bg-blue-600 hover:bg-blue-500 text-white px-5 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wide transition shadow-sm active:scale-95 inline-block"
+                >
+                  כניסה למערכת
+                </Link>
+              )}
             </nav>
           </div>
         </header>

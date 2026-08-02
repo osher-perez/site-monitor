@@ -120,21 +120,35 @@ export async function GET(request: Request) {
 
     await db.collection("site_logs").insertOne(newLogRecord);
 
-    // 🚀 4. שליפת היסטוריית הלוגים האמיתית (עד 20 בדיקות אחרונות)
-    // 🚀 4. שליפת היסטוריית הלוגים (עם גמישות מלאה לפי ID ו-URL)
-    const searchConditions: Filter<Document>[] = [{ url: targetUrl }];
+  // 🚀 4. שליפת היסטוריית הלוגים (נרמול מקיף של כתובת ה-URL וה-IDs למניעת פספוסים)
+    const cleanUrl = targetUrl.trim().replace(/^\/+/, "").replace(/^https?:\/\//, "").replace(/^http:\/\//, "").replace(/\/+$/, "");
+
+    const searchConditions: Filter<Document>[] = [
+      { url: targetUrl },
+      { url: cleanUrl },
+      { url: `https://${cleanUrl}` },
+      { url: `http://${cleanUrl}` },
+      { url: `${cleanUrl}/` },
+      { url: `https://${cleanUrl}/` }
+    ];
 
     if (site?._id) {
       searchConditions.push({ siteId: site._id.toString() });
+      if (ObjectId.isValid(site._id)) {
+        searchConditions.push({ siteId: new ObjectId(site._id) });
+      }
     }
     if (idParam) {
       searchConditions.push({ siteId: idParam });
+      if (ObjectId.isValid(idParam)) {
+        searchConditions.push({ siteId: new ObjectId(idParam) });
+      }
     }
 
     const logsFromDb = await db
       .collection("site_logs")
       .find({ $or: searchConditions })
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, timestamp: -1 })
       .limit(20)
       .toArray();
 
