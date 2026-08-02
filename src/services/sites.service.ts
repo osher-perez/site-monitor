@@ -78,20 +78,18 @@ export const sitesService = {
   }): Promise<unknown> {
     const { siteId, siteUrl, userId, forceCheck } = params;
     
-    let endpoint = "";
-    if (siteId) {
-      endpoint = `/api/site-details?id=${siteId}`;
-    } else if (siteUrl && userId) {
-      endpoint = `/api/site-details?url=${encodeURIComponent(siteUrl)}&user_id=${userId}`;
-    } else {
-      throw new Error("פרטי זיהוי אתר או משתמש חסרים");
-    }
+    const query = new URLSearchParams();
+    if (siteId) query.append("id", siteId);
+    if (siteUrl) query.append("url", siteUrl);
+    if (userId) query.append("user_id", userId);
+    if (forceCheck) query.append("forceCheck", "true");
 
-    if (forceCheck) {
-      endpoint += "&forceCheck=true";
-    }
+    const endpoint = `/api/site-details?${query.toString()}`;
 
-    const res = await fetch(endpoint);
+    const res = await fetch(endpoint, {
+      cache: "no-store", // 🚀 מונע שמירת תשובה ישנה בזיכרון מטמון
+    });
+
     if (!res.ok) {
       throw new Error("נכשל בטעינת פרטי האתר וההיסטוריה");
     }

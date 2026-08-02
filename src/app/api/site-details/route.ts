@@ -9,7 +9,6 @@ async function pingSite(url: string) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 6000);
 
-    // ניקוי והבטחת פרוטוקול תקין
     let targetUrl = url.trim().replace(/^\/+/, "");
     if (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://")) {
       targetUrl = `https://${targetUrl}`;
@@ -26,9 +25,11 @@ async function pingSite(url: string) {
 
     clearTimeout(timeoutId);
     const responseTime = Date.now() - startTime;
-    
-    // אתר נחשב ONLINE אם סטטוס התשובה הוא בין 200 ל-399, או 403/401 (השרת למעלה ומגיב)
-    const isUp = (res.status >= 200 && res.status < 400) || res.status === 403 || res.status === 401;
+
+    const isUp =
+      (res.status >= 200 && res.status < 400) ||
+      res.status === 403 ||
+      res.status === 401;
 
     return {
       status: isUp ? "ONLINE" : "OFFLINE",
@@ -36,7 +37,7 @@ async function pingSite(url: string) {
       statusCode: res.status,
       isUp,
     };
-  } catch (err) {
+  } catch {
     return {
       status: "OFFLINE",
       responseTime: Date.now() - startTime,
@@ -80,7 +81,6 @@ export async function GET(request: Request) {
     }
 
     if (!site && urlParam) {
-      // אם לא נמצא ב-DB, ניצור אובייקט זמני מתוקן
       let clean = urlParam.trim().replace(/^\/+/, "");
       if (!clean.startsWith("http")) clean = `https://${clean}`;
       site = { url: clean, userId };
@@ -88,10 +88,11 @@ export async function GET(request: Request) {
 
     const targetUrl = site?.url || urlParam || "";
 
-    // 🚀 מריצים בדיקת לייב לקבלת סטטוס עדכני
+    // 🚀 1. מריצים בדיקת לייב לקבלת סטטוס עדכני
     const liveCheck = await pingSite(targetUrl);
+    const siteIdStr = site?._id ? site._id.toString() : targetUrl;
 
-    // עדכון הסטטוס ב-DB
+    // 🚀 2. עדכון הסטטוס ב-DB
     if (site?._id) {
       await db.collection("sites").updateOne(
         { _id: site._id },
@@ -106,13 +107,51 @@ export async function GET(request: Request) {
       );
     }
 
-    // שליפת הסטוריית לוגים או יצירת לוג ראשוני
-    const historyLog = {
+    // 🚀 3. שמירת בדיקת ה-Live החדשה באוסף הלוגים (site_logs)
+    const newLogRecord = {
+      siteId: siteIdStr,
+      url: targetUrl,
       timestamp: new Date().toISOString(),
       status: liveCheck.status,
       response_time: liveCheck.responseTime,
       isUp: liveCheck.isUp,
+      createdAt: new Date(),
     };
+
+    await db.collection("site_logs").insertOne(newLogRecord);
+
+    // 🚀 4. שליפת היסטוריית הלוגים האמיתית (עד 20 בדיקות אחרונות)
+    // 🚀 4. שליפת היסטוריית הלוגים (עם גמישות מלאה לפי ID ו-URL)
+    const searchConditions: Filter<Document>[] = [{ url: targetUrl }];
+
+    if (site?._id) {
+      searchConditions.push({ siteId: site._id.toString() });
+    }
+    if (idParam) {
+      searchConditions.push({ siteId: idParam });
+    }
+
+    const logsFromDb = await db
+      .collection("site_logs")
+      .find({ $or: searchConditions })
+      .sort({ createdAt: -1 })
+      .limit(20)
+      .toArray();
+
+    // 🚀 5. מיפוי וחישוב ממוצעים אמיתיים
+    const history = logsFromDb.map((log) => ({
+      timestamp: log.timestamp || log.createdAt?.toISOString(),
+      status: log.status || "ONLINE",
+      response_time: log.response_time || log.responseTime || 0,
+      isUp: log.isUp ?? true,
+    }));
+
+    const totalLogs = history.length;
+    const upLogs = history.filter((h) => h.isUp || h.status === "ONLINE").length;
+    const uptimePercentage = totalLogs > 0 ? Math.round((upLogs / totalLogs) * 100) : 100;
+
+    const totalResponseTime = history.reduce((sum, h) => sum + h.response_time, 0);
+    const avgResponseTime = totalLogs > 0 ? Math.round(totalResponseTime / totalLogs) : liveCheck.responseTime;
 
     return NextResponse.json({
       site: {
@@ -121,9 +160,9 @@ export async function GET(request: Request) {
         status: liveCheck.status,
         isUp: liveCheck.isUp,
       },
-      uptime_percentage: liveCheck.isUp ? 100 : 0,
-      average_response_time: liveCheck.responseTime,
-      history: [historyLog],
+      uptime_percentage: uptimePercentage,
+      average_response_time: avgResponseTime,
+      history,
     });
   } catch (error) {
     console.error("Site Details Error:", error);
