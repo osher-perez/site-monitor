@@ -75,7 +75,7 @@ export function useAuthForm({ isAdminMode = false }: UseAuthFormProps = {}) {
           name: formData.name,
           email: formData.email,
           phone: formData.phone,
-          pass: formData.password,
+          password: formData.password,
         });
 
         // אם הוזן אתר ראשוני לניטור - נוסיף אותו מיד
@@ -84,10 +84,7 @@ export function useAuthForm({ isAdminMode = false }: UseAuthFormProps = {}) {
             await fetch("/api/add-site", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                url: formData.initialUrl,
-                user_id: formData.email,
-              }),
+              body: JSON.stringify({ url: formData.initialUrl }),
             });
           } catch (err) {
             console.error("Failed to auto-add initial site:", err);

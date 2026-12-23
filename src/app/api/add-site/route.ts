@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import clientPromise from '@/lib/mongodb';
+import { authErrorResponse, ownedBy, requireTargetUser } from '@/lib/session';
 
 // פונקציית ניטור ראשונית בלייב
 async function checkSiteHealth(url: string) {
@@ -39,9 +40,14 @@ export async function POST(request: Request) {
     const body = await request.json();
     const { url, user_id } = body;
 
-    if (!url || !user_id) {
+    const client = await clientPromise;
+    const db = client.db('site_monitor');
+    const user = await requireTargetUser(db, user_id);
+    const ownerId = user._id.toString();
+
+    if (typeof url !== 'string' || !url.trim()) {
       return NextResponse.json(
-        { detail: 'נא לספק כתובת אתר ומזהה משתמש' },
+        { detail: 'נא לספק כתובת אתר' },
         { status: 400 }
       );
     }
@@ -51,13 +57,9 @@ export async function POST(request: Request) {
       cleanUrl = `https://${cleanUrl}`;
     }
 
-    const client = await clientPromise;
-    const db = client.db('site_monitor');
-
     // בדיקה האם האתר כבר מנוטר עבור המשתמש הזה
     const existing = await db.collection('sites').findOne({
-      $or: [{ userId: user_id }, { user_id: user_id }],
-      url: cleanUrl,
+      $and: [{ url: cleanUrl }, ownedBy(user)],
     });
 
     if (existing) {
@@ -71,8 +73,8 @@ export async function POST(request: Request) {
     const health = await checkSiteHealth(cleanUrl);
 
     const newSite = {
-      userId: user_id,
-      user_id: user_id, // שמירה בשני הפורמטים למניעת בעיות תאימות
+      userId: ownerId,
+      user_id: ownerId, // שמירה בשני הפורמטים למניעת בעיות תאימות
       url: cleanUrl,
       status: health.status,
       statusCode: health.statusCode,
@@ -91,6 +93,9 @@ export async function POST(request: Request) {
       health,
     });
   } catch (error) {
+    const denied = authErrorResponse(error);
+    if (denied) return denied;
+
     console.error('Add Site Error:', error);
     return NextResponse.json(
       { detail: 'שגיאה פנימית בשמירת האתר במסד הנתונים' },

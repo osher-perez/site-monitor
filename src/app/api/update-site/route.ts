@@ -1,13 +1,19 @@
 import { NextResponse } from "next/server";
 import clientPromise from "@/lib/mongodb";
-import { ObjectId, Filter, Document } from "mongodb";
+import { authErrorResponse, ownedBy, requireTargetUser } from "@/lib/session";
+import { matchSite } from "@/lib/site-query";
 
 export async function PUT(request: Request) {
   try {
     const body = await request.json();
     const { old_url, new_url, site_id, user_id } = body;
 
-    if ((!old_url && !site_id) || !new_url || !user_id) {
+    const client = await clientPromise;
+    const db = client.db("site_monitor");
+    const user = await requireTargetUser(db, user_id);
+
+    const siteFilter = matchSite(site_id, old_url);
+    if (!siteFilter || typeof new_url !== "string" || !new_url.trim()) {
       return NextResponse.json(
         { detail: "חסרים נתונים חיוניים לעדכון הכתובת" },
         { status: 400 }
@@ -20,38 +26,7 @@ export async function PUT(request: Request) {
       cleanNewUrl = `https://${cleanNewUrl}`;
     }
 
-    const client = await clientPromise;
-    const db = client.db("site_monitor");
-
-    const queryConditions: Filter<Document>[] = [];
-
-    if (site_id && ObjectId.isValid(site_id)) {
-      queryConditions.push({ _id: new ObjectId(site_id) });
-    }
-
-    if (old_url) {
-      const cleanOld = old_url.trim();
-      const normalizedOld = cleanOld.replace(/^\/+/, "");
-      queryConditions.push({ url: cleanOld });
-      queryConditions.push({ url: normalizedOld });
-      queryConditions.push({ url: `https://${normalizedOld}` });
-    }
-
-    const userConditions: Filter<Document>[] = [
-      { userId: user_id },
-      { user_id: user_id },
-    ];
-    if (ObjectId.isValid(user_id)) {
-      userConditions.push({ userId: new ObjectId(user_id) });
-      userConditions.push({ user_id: new ObjectId(user_id) });
-    }
-
-    const finalQuery = {
-      $and: [
-        { $or: queryConditions },
-        { $or: userConditions },
-      ],
-    };
+    const finalQuery = { $and: [siteFilter, ownedBy(user)] };
 
     const updateResult = await db.collection("sites").updateOne(finalQuery, {
       $set: {
@@ -73,6 +48,9 @@ export async function PUT(request: Request) {
       updatedUrl: cleanNewUrl,
     });
   } catch (error) {
+    const denied = authErrorResponse(error);
+    if (denied) return denied;
+
     console.error("Update Site Error:", error);
     return NextResponse.json(
       { detail: "שגיאה פנימית בעדכון האתר" },

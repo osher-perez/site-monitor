@@ -8,7 +8,7 @@ export const authService = {
     name: string;
     email: string;
     phone: string;
-    pass: string;
+    password: string;
   }): Promise<{ message: string; userId?: string }> {
     const res = await fetch("/api/register", {
       method: "POST",

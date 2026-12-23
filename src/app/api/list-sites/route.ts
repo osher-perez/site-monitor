@@ -1,34 +1,19 @@
 import { NextResponse } from "next/server";
 import clientPromise from "@/lib/mongodb";
-import { ObjectId, Filter, Document } from "mongodb";
+import { authErrorResponse, ownedBy, requireTargetUser } from "@/lib/session";
 
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const userId = searchParams.get("user_id") || searchParams.get("userId");
 
-    if (!userId) {
-      // החזרת מערך ריק במקום אובייקט שגיאה מונעת קריסות client ב-data.length או data.map
-      return NextResponse.json([]);
-    }
-
     const client = await clientPromise;
     const db = client.db("site_monitor");
-
-    // הגדרת מערך תנאים טיפוסים קשיח ללא any
-    const queryConditions: Filter<Document>[] = [
-      { userId: userId },
-      { user_id: userId },
-    ];
-
-    if (ObjectId.isValid(userId)) {
-      queryConditions.push({ userId: new ObjectId(userId) });
-      queryConditions.push({ user_id: new ObjectId(userId) });
-    }
+    const user = await requireTargetUser(db, userId);
 
     const sites = await db
       .collection("sites")
-      .find({ $or: queryConditions })
+      .find(ownedBy(user))
       .toArray();
 
     const formattedSites = sites.map((site) => {
@@ -51,6 +36,9 @@ export async function GET(request: Request) {
 
     return NextResponse.json(formattedSites);
   } catch (error) {
+    const denied = authErrorResponse(error);
+    if (denied) return denied;
+
     console.error("List Sites Error:", error);
     return NextResponse.json([]);
   }

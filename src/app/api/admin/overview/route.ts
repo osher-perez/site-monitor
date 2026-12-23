@@ -1,46 +1,15 @@
 import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
 import clientPromise from '@/lib/mongodb';
-import { ObjectId } from 'mongodb';
+import { authErrorResponse, requireAdmin } from '@/lib/session';
 
 export async function GET() {
   try {
-    const cookieStore = await cookies();
-    const userId = cookieStore.get('userId')?.value;
-
-    if (!userId) {
-      return NextResponse.json(
-        { error: 'גישה דחויה. משתמש לא מחובר' },
-        { status: 401 }
-      );
-    }
-
     const client = await clientPromise;
     const db = client.db('site_monitor');
 
-    // 1. אימות ה-userId ישירות מול MongoDB! (מניעת זיוף עוגיות)
-    let userQuery = {};
-    try {
-      userQuery = { _id: new ObjectId(userId) };
-    } catch {
-      userQuery = { _id: userId };
-    }
+    // זהות המנהל נקבעת לפי הסשן והתפקיד השמור ב-DB, לא לפי העוגיות
+    await requireAdmin(db);
 
-    const requestingUser = await db.collection('users').findOne(userQuery);
-
-    // בדיקה האם המשתמש קיים והאם הוא אכן Admin במסד הנתונים
-    const isActualAdmin =
-      requestingUser &&
-      (requestingUser.isAdmin === true || requestingUser.role === 'admin');
-
-    if (!isActualAdmin) {
-      return NextResponse.json(
-        { error: 'גישה דחויה. דרושות הרשאות מנהל מערכת מאומתות' },
-        { status: 403 }
-      );
-    }
-
-    // 2. שליפת הנתונים רק לאחר אימות מוחלט במסד
     const users = await db.collection('users').find({}).toArray();
     const sites = await db.collection('sites').find({}).toArray();
 
@@ -78,6 +47,9 @@ export async function GET() {
 
     return NextResponse.json(report);
   } catch (error) {
+    const denied = authErrorResponse(error);
+    if (denied) return denied;
+
     console.error('Admin Overview Error:', error);
     return NextResponse.json(
       { error: 'שגיאה בטעינת נתוני מנהל מהשרת' },

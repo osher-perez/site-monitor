@@ -167,6 +167,7 @@ export const RegisterForm = ({ isAdminMode = false }: RegisterFormProps) => {
             <input
               type="password"
               required
+              minLength={step === "register" ? 8 : undefined}
               value={formData.password}
               onChange={(e) =>
                 setFormData({ ...formData, password: e.target.value })

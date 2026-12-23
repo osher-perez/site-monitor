@@ -4,13 +4,13 @@ import type { NextRequest } from "next/server";
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // שליפת העוגיות המאובטחות שהגדרנו ב-Server Actions
-  const userId = request.cookies.get("userId")?.value;
+  // ניתוב לנוחות המשתמש בלבד. ההרשאות האמיתיות נאכפות בכל API מול הסשן ב-DB.
+  const hasSession = request.cookies.has("session");
   const userRole = request.cookies.get("userRole")?.value; // "admin" או "customer"
 
   // 1. הגנה על מתחם האדמין (/admin-panel)
   if (pathname.startsWith("/admin-panel")) {
-    if (!userId || userRole !== "admin") {
+    if (!hasSession || userRole !== "admin") {
       // אם הוא לא מחובר או שהוא לא אדמין - זורקים אותו לדף ה-Auth הציבורי
       return NextResponse.redirect(new URL("/auth", request.url));
     }
@@ -18,7 +18,7 @@ export function middleware(request: NextRequest) {
 
   // 2. הגנה על מתחם הלקוח (/dashboard)
   if (pathname.startsWith("/dashboard")) {
-    if (!userId) {
+    if (!hasSession) {
       // אם הוא לא מחובר בכלל - זורקים אותו ל-Auth
       return NextResponse.redirect(new URL("/auth", request.url));
     }
@@ -27,7 +27,7 @@ export function middleware(request: NextRequest) {
 
   // 3. הגנה על דף האימות (/auth) - מניעת כניסה כפולה למשתמשים שכבר מחוברים
   if (pathname === "/auth") {
-    if (userId) {
+    if (hasSession) {
       // אם הוא כבר מחובר והוא אדמין - נעביר אותו ישר לפנל הניהול
       if (userRole === "admin") {
         return NextResponse.redirect(new URL("/admin-panel", request.url));

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { getCookie } from "@/utils/cookies";
+import { authService } from "@/services/auth.service";
 import { CustomerReport } from "@/types/user";
 
 export function useAdminData() {
@@ -29,6 +30,11 @@ export function useAdminData() {
     async function fetchAdminData() {
       try {
         const response = await fetch("/api/admin/overview");
+        if (response.status === 401) {
+          await authService.logout();
+          router.replace("/auth");
+          return;
+        }
         if (!response.ok) {
           throw new Error("נכשל בטעינת נתוני מנהל מהשרת");
         }

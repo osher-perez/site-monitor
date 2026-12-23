@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import clientPromise from "@/lib/mongodb";
 import { ObjectId, Filter, Document } from "mongodb";
+import { authErrorResponse, ownedBy, requireTargetUser } from "@/lib/session";
+import { matchSite } from "@/lib/site-query";
 
 // פונקציית בדיקה בלייב
 async function pingSite(url: string) {
@@ -57,55 +59,37 @@ export async function GET(request: Request) {
     const client = await clientPromise;
     const db = client.db("site_monitor");
 
-    const queryConditions: Filter<Document>[] = [];
+    const user = await requireTargetUser(db, userId);
 
-    if (idParam && ObjectId.isValid(idParam)) {
-      queryConditions.push({ _id: new ObjectId(idParam) });
+    const siteFilter = matchSite(idParam, urlParam);
+    const site = siteFilter
+      ? await db
+          .collection("sites")
+          .findOne({ $and: [siteFilter, ownedBy(user)] })
+      : null;
+
+    if (!site) {
+      return NextResponse.json({ error: "האתר לא נמצא" }, { status: 404 });
     }
 
-    if (urlParam) {
-      const cleanUrl = urlParam.trim();
-      const normalizedUrl = cleanUrl.replace(/^\/+/, "");
-      queryConditions.push({ url: cleanUrl });
-      queryConditions.push({ url: normalizedUrl });
-      queryConditions.push({ url: `https://${normalizedOldUrl(cleanUrl)}` });
-    }
-
-    function normalizedOldUrl(u: string) {
-      return u.trim().replace(/^\/+/, "").replace(/^https?:\/\//, "");
-    }
-
-    let site = null;
-    if (queryConditions.length > 0) {
-      site = await db.collection("sites").findOne({ $or: queryConditions });
-    }
-
-    if (!site && urlParam) {
-      let clean = urlParam.trim().replace(/^\/+/, "");
-      if (!clean.startsWith("http")) clean = `https://${clean}`;
-      site = { url: clean, userId };
-    }
-
-    const targetUrl = site?.url || urlParam || "";
+    const targetUrl: string = site.url;
 
     // 🚀 1. מריצים בדיקת לייב לקבלת סטטוס עדכני
     const liveCheck = await pingSite(targetUrl);
-    const siteIdStr = site?._id ? site._id.toString() : targetUrl;
+    const siteIdStr = site._id.toString();
 
     // 🚀 2. עדכון הסטטוס ב-DB
-    if (site?._id) {
-      await db.collection("sites").updateOne(
-        { _id: site._id },
-        {
-          $set: {
-            status: liveCheck.status,
-            isUp: liveCheck.isUp,
-            responseTime: liveCheck.responseTime,
-            lastChecked: new Date(),
-          },
-        }
-      );
-    }
+    await db.collection("sites").updateOne(
+      { _id: site._id },
+      {
+        $set: {
+          status: liveCheck.status,
+          isUp: liveCheck.isUp,
+          responseTime: liveCheck.responseTime,
+          lastChecked: new Date(),
+        },
+      }
+    );
 
     // 🚀 3. שמירת בדיקת ה-Live החדשה באוסף הלוגים (site_logs)
     const newLogRecord = {
@@ -132,17 +116,9 @@ export async function GET(request: Request) {
       { url: `https://${cleanUrl}/` }
     ];
 
-    if (site?._id) {
-      searchConditions.push({ siteId: site._id.toString() });
-      if (ObjectId.isValid(site._id)) {
-        searchConditions.push({ siteId: new ObjectId(site._id) });
-      }
-    }
-    if (idParam) {
-      searchConditions.push({ siteId: idParam });
-      if (ObjectId.isValid(idParam)) {
-        searchConditions.push({ siteId: new ObjectId(idParam) });
-      }
+    searchConditions.push({ siteId: siteIdStr });
+    if (ObjectId.isValid(siteIdStr)) {
+      searchConditions.push({ siteId: new ObjectId(siteIdStr) });
     }
 
     const logsFromDb = await db
@@ -169,7 +145,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       site: {
-        _id: site?._id?.toString() || "",
+        _id: siteIdStr,
         url: targetUrl,
         status: liveCheck.status,
         isUp: liveCheck.isUp,
@@ -179,6 +155,9 @@ export async function GET(request: Request) {
       history,
     });
   } catch (error) {
+    const denied = authErrorResponse(error);
+    if (denied) return denied;
+
     console.error("Site Details Error:", error);
     return NextResponse.json(
       { error: "שגיאה בשליפת פרטי האתר" },

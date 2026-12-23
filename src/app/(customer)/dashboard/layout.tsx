@@ -2,29 +2,22 @@
 
 import { ReactNode, useState } from "react";
 import { useRouter } from "next/navigation";
+import { authService } from "@/services/auth.service";
 import { Sidebar } from "@/components/customer/Sidebar";
-
-// פונקציית עזר למחיקת קוקי בצד הלקוח על ידי הגדרת תאריך תפוגה בעבר
-function deleteCookie(name: string): void {
-  if (typeof document === "undefined") return;
-  document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;`;
-}
 
 export default function DashboardLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   // 🚪 לוגיקת התנתקות הרמטית - מחיקת קוקיז וניקוי סשן
-  const handleLogout = (): void => {
+  const handleLogout = async (): Promise<void> => {
     if (!window.confirm("🚪 האם אתה בטוח שברצונך להתנתק מהמערכת?")) return;
 
     setIsLoggingOut(true);
 
     try {
-      // מחיקת כל עוגיות האימות והתפקידים הרשמיים של המערכת
-      deleteCookie("userId");
-      deleteCookie("userRole");
-      deleteCookie("userName"); // ניקוי שם המשתמש מהסשן
+      // השרת מבטל את הסשן ומוחק את העוגיות
+      await authService.logout();
 
       // ניתוב מחדש לשער הכניסה הסטרילי
       router.replace("/auth");
