@@ -1,25 +1,30 @@
 import { NextResponse } from 'next/server';
+import { safeFetch, UnsafeUrlError } from '@/lib/safe-fetch';
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const targetUrl = searchParams.get('url');
+  let targetUrl = searchParams.get('url')?.trim();
 
   if (!targetUrl) {
-    return NextResponse.json({ error: 'URL is required' }, { status: 400 });
+    return NextResponse.json({ success: false, error: 'URL is required' }, { status: 400 });
+  }
+  if (!/^https?:\/\//i.test(targetUrl)) {
+    targetUrl = `https://${targetUrl}`;
   }
 
   try {
     const startTime = Date.now();
-    const res = await fetch(targetUrl, {
+    const { response: res, finalUrl } = await safeFetch(targetUrl, {
       method: 'GET',
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) SiteMonitorScanner/1.0',
       },
-      cache: 'no-store',
     });
+    // לא צריך את גוף התשובה, רק סטטוס וכותרות
+    await res.body?.cancel();
 
     const responseTime = ((Date.now() - startTime) / 1000).toFixed(2) + 's';
-    const isOnline = res.ok || (res.status >= 300 && res.status < 400);
+    const isOnline = res.status >= 200 && res.status < 400;
 
     // בדיקת כותרות אבטחה (Security Headers)
     const hasXFrame = res.headers.has('x-frame-options');
@@ -38,7 +43,7 @@ export async function GET(request: Request) {
         status: isOnline ? 'ONLINE' : 'OFFLINE',
         http_code: res.status,
         speed: responseTime,
-        ssl_status: targetUrl.startsWith('https') ? 'תקף ומאובטח (SSL)' : 'לא מאובטח (HTTP)',
+        ssl_status: finalUrl.startsWith('https') ? 'תקף ומאובטח (SSL)' : 'לא מאובטח (HTTP)',
         security_rating: rating,
         headers_analysis: {
           'X-Frame-Options': hasXFrame,
@@ -53,9 +58,13 @@ export async function GET(request: Request) {
       },
     });
   } catch (error: unknown) {
-    return NextResponse.json({
-      success: false,
-      error: error instanceof Error ? error.message : 'Failed to reach host',
-    }, { status: 500 });
+    if (error instanceof UnsafeUrlError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+    }
+    // לא מחזירים את הודעת השגיאה הפנימית ללקוח
+    return NextResponse.json(
+      { success: false, error: 'Failed to reach host' },
+      { status: 502 }
+    );
   }
 }
