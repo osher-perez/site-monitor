@@ -3,29 +3,29 @@ import clientPromise from "@/lib/mongodb";
 import { ObjectId, Filter, Document } from "mongodb";
 import { authErrorResponse, ownedBy, requireTargetUser } from "@/lib/session";
 import { matchSite } from "@/lib/site-query";
+import { safeFetch } from "@/lib/safe-fetch";
 
-// פונקציית בדיקה בלייב
+// פונקציית בדיקה בלייב. כתובת פנימית או חסומה נחשבת OFFLINE.
 async function pingSite(url: string) {
   const startTime = Date.now();
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6000);
-
     let targetUrl = url.trim().replace(/^\/+/, "");
     if (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://")) {
       targetUrl = `https://${targetUrl}`;
     }
 
-    const res = await fetch(targetUrl, {
-      method: "GET",
-      signal: controller.signal,
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    const { response: res } = await safeFetch(
+      targetUrl,
+      {
+        method: "GET",
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        },
       },
-    });
-
-    clearTimeout(timeoutId);
+      6000
+    );
+    await res.body?.cancel();
     const responseTime = Date.now() - startTime;
 
     const isUp =

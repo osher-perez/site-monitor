@@ -1,21 +1,18 @@
 import { NextResponse } from 'next/server';
 import clientPromise from '@/lib/mongodb';
 import { authErrorResponse, ownedBy, requireTargetUser } from '@/lib/session';
+import { assertPublicUrl, safeFetch, UnsafeUrlError } from '@/lib/safe-fetch';
 
 // פונקציית ניטור ראשונית בלייב
 async function checkSiteHealth(url: string) {
   const startTime = Date.now();
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000); // 5 שניות Timeout
-
-    const res = await fetch(url, {
-      method: 'GET',
-      signal: controller.signal,
-      headers: { 'User-Agent': 'SiteMonitor-Bot/1.0' },
-    });
-
-    clearTimeout(timeoutId);
+    const { response: res } = await safeFetch(
+      url,
+      { method: 'GET', headers: { 'User-Agent': 'SiteMonitor-Bot/1.0' } },
+      5000
+    );
+    await res.body?.cancel();
     const responseTime = Date.now() - startTime;
     const isUp = res.status >= 200 && res.status < 400;
 
@@ -25,7 +22,7 @@ async function checkSiteHealth(url: string) {
       responseTime,
       isUp,
     };
-  } catch (error) {
+  } catch {
     return {
       status: 'OFFLINE',
       statusCode: 0,
@@ -55,6 +52,16 @@ export async function POST(request: Request) {
     let cleanUrl = url.trim();
     if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) {
       cleanUrl = `https://${cleanUrl}`;
+    }
+
+    // לא שומרים כתובות פנימיות (גם ה-worker ייגש אליהן אחר כך)
+    try {
+      await assertPublicUrl(cleanUrl);
+    } catch (err) {
+      if (err instanceof UnsafeUrlError) {
+        return NextResponse.json({ detail: err.message }, { status: 400 });
+      }
+      throw err;
     }
 
     // בדיקה האם האתר כבר מנוטר עבור המשתמש הזה

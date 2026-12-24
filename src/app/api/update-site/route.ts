@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import clientPromise from "@/lib/mongodb";
 import { authErrorResponse, ownedBy, requireTargetUser } from "@/lib/session";
 import { matchSite } from "@/lib/site-query";
+import { assertPublicUrl, UnsafeUrlError } from "@/lib/safe-fetch";
 
 export async function PUT(request: Request) {
   try {
@@ -24,6 +25,16 @@ export async function PUT(request: Request) {
     let cleanNewUrl = new_url.trim().replace(/^\/+/, "");
     if (!cleanNewUrl.startsWith("http://") && !cleanNewUrl.startsWith("https://")) {
       cleanNewUrl = `https://${cleanNewUrl}`;
+    }
+
+    // לא שומרים כתובות פנימיות (גם ה-worker ייגש אליהן אחר כך)
+    try {
+      await assertPublicUrl(cleanNewUrl);
+    } catch (err) {
+      if (err instanceof UnsafeUrlError) {
+        return NextResponse.json({ detail: err.message }, { status: 400 });
+      }
+      throw err;
     }
 
     const finalQuery = { $and: [siteFilter, ownedBy(user)] };
